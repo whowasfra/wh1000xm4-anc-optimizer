@@ -42,15 +42,41 @@ def parse_words(text: str) -> list[int]:
     return words
 
 
+def has_atci_error(responses: list[tuple[str, str]]) -> bool:
+    """Returns True if any ATCI relay response is empty or contains ASCII 'ERROR'.
+
+    `send_write_candidates` returns hex-encoded payload strings, so checking
+    `"ERROR" in resp` directly on hex would never trigger.
+    """
+    for _, resp_hex in responses:
+        if not resp_hex:
+            return True
+        if "ERROR" in resp_hex.upper():
+            return True
+        try:
+            text = bytes.fromhex(resp_hex).decode("ascii", errors="ignore")
+        except ValueError:
+            continue
+        if "ERROR" in text.upper():
+            return True
+    return False
+
+
 def inject(mac: str, words: list[int], out_dir: Path, timeout_s: float = 60.0) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     print("bias words:", [f"0x{w:08X}" for w in words])
 
     commands = [f"AT+NCOPTTOOL=NCOPTSET,{i},0x{w:08X}" for i, w in enumerate(words)]
     responses = send_write_candidates(mac, commands)
-    if any("ERROR" in resp.upper() for _, resp in responses):
-        print("ERROR: NCOPTSET was rejected")
+    if has_atci_error(responses):
+        print("ERROR: NCOPTSET was rejected or returned no response")
         return 2
+    if responses and all(len(r) == 6 and r.startswith("0000") for _, r in responses):
+        print(
+            "WARNING: all RACE 0x0A00 replies are 3-byte 0000XX payloads "
+            "(RACE_NVKEY_READ miss signature on retail v2.5.0; ATCI NCOPTSET "
+            "may not have reached DSP1)."
+        )
 
     sock = create_rfcomm_socket(mac, 9, timeout_s=5.0)
     try:

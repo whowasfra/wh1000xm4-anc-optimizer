@@ -21,14 +21,16 @@ from xm4_optimizer.transport.virtual_device import VirtualXM4Device
 
 class TestStatusDecoding:
     def test_known_status_codes(self) -> None:
-        assert decode_optimizer_status(bytes([0x85, 0x00])) == (0x00, "NOT_RUNNING")
-        assert decode_optimizer_status(bytes([0x85, 0x03])) == (0x03, "ANALYZING")
-        assert decode_optimizer_status(bytes([0x85, 0x04])) == (0x04, "FINISHED")
+        assert decode_optimizer_status(bytes.fromhex("85010101")) == (0x01, "WEARING_CONDITION")
+        assert decode_optimizer_status(bytes.fromhex("85010102")) == (0x02, "ATMOSPHERIC_PRESSURE")
+        assert decode_optimizer_status(bytes.fromhex("85010110")) == (0x10, "ANALYZING")
+        assert decode_optimizer_status(bytes.fromhex("85010111")) == (0x11, "FINISHED")
+        assert decode_optimizer_status(bytes.fromhex("85010000")) == (0x00, "NOT_RUNNING")
 
     def test_unknown_status_and_wrong_payload(self) -> None:
-        assert decode_optimizer_status(bytes([0x85, 0x7F]))[1].startswith("UNKNOWN")
+        assert decode_optimizer_status(bytes.fromhex("8501017F"))[1].startswith("UNKNOWN")
         with pytest.raises(ValueError):
-            decode_optimizer_status(bytes([0x66, 0x04]))
+            decode_optimizer_status(bytes([0x66, 0x01, 0x01, 0x11]))
 
 
 class TestFraming:
@@ -84,12 +86,12 @@ class _FakeSocket:
 
 class TestMonitor:
     def test_follows_status_until_finished_and_not_running(self) -> None:
-        statuses = [0x01, 0x02, 0x03, 0x04, 0x00]
+        statuses = [0x01, 0x02, 0x10, 0x11, 0x00]
         frames = b"".join(
             MdrPacket(
-                packet_type=0x03,  # notification
+                packet_type=MessageType.COMMAND_1,
                 seq_num=i % 2,
-                payload=bytes([0x85, code, 0x00]),
+                payload=bytes([0x85, 0x01, 0x00 if code == 0x00 else 0x01, code]),
             ).to_wire_bytes()
             for i, code in enumerate(statuses)
         )
@@ -97,9 +99,22 @@ class TestMonitor:
         events = monitor_optimizer(sock, timeout_s=0.1)
 
         assert [code for code, _ in events] == statuses
-        assert [name for _, name in events][-1] == "NOT_RUNNING"
+        assert [name for _, name in events] == [
+            "WEARING_CONDITION",
+            "ATMOSPHERIC_PRESSURE",
+            "ANALYZING",
+            "FINISHED",
+            "NOT_RUNNING",
+        ]
         # one start frame + one ACK per notification
         assert len(sock.sent) == len(statuses) + 1
+
+    def test_ignores_ack_packets(self) -> None:
+        ack_frame = MdrPacket(packet_type=MessageType.ACK, seq_num=1, payload=b"").to_wire_bytes()
+        sock = _FakeSocket(ack_frame)
+        assert monitor_optimizer(sock, timeout_s=0.05) == []
+        # only the initial start frame should be sent (no ACK-of-ACK)
+        assert len(sock.sent) == 1
 
     def test_no_status_frames(self) -> None:
         sock = _FakeSocket(b"")
