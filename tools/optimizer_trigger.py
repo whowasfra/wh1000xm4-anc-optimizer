@@ -45,14 +45,14 @@ DEFAULT_MDR_CHANNEL: int = 9  # Sony MDR v1 control service on the tested unit
 DEFAULT_TIMEOUT_S: float = 45.0
 ACK_PACKET_TYPE: int = 0x01  # ACK type used by the working channel-11 handshake
 
-# Names from Gadgetbridge's Sony NC Optimizer status values. The numeric mapping
-# follows the order observed on device; the raw code is always printed as well.
+# Device-verified on WH-1000XM4 v2.5.0: 0x85 payload is 4 bytes
+# [0x85, inquired_type (0x01), running_flag (0x01/0x00), state_code].
 STATUS_NAMES: dict[int, str] = {
     0x00: "NOT_RUNNING",
     0x01: "WEARING_CONDITION",
     0x02: "ATMOSPHERIC_PRESSURE",
-    0x03: "ANALYZING",
-    0x04: "FINISHED",
+    0x10: "ANALYZING",
+    0x11: "FINISHED",
 }
 FINISHED_NAME = "FINISHED"
 
@@ -63,10 +63,21 @@ COEFF_LABELS = [
 
 
 def decode_optimizer_status(payload: bytes) -> tuple[int, str]:
-    """Returns (raw status code, label) for an 0x85 status payload."""
+    """Returns (raw status code, label) for an 0x85 status payload.
+
+    On WH-1000XM4 MDR v1 the 0x85 notification payload is 4 bytes:
+        [0x85, inquired_type, running_flag, state_code]
+    e.g. 85010101 -> WEARING_CONDITION, 85010102 -> ATMOSPHERIC_PRESSURE,
+    85010110 -> ANALYZING, 85010111 -> FINISHED, 85010000 -> NOT_RUNNING.
+    """
     if not payload or payload[0] != OPTIMIZER_STATUS_CODE:
         raise ValueError(f"Not an optimizer status payload: {payload.hex()}")
-    code = payload[1] if len(payload) > 1 else 0
+    if len(payload) >= 4:
+        code = payload[3]
+    elif len(payload) > 1:
+        code = payload[-1]
+    else:
+        code = 0
     return code, STATUS_NAMES.get(code, f"UNKNOWN(0x{code:02X})")
 
 
@@ -121,6 +132,8 @@ def monitor_optimizer(
         if not chunk:
             break
         for packet in decoder.feed(chunk):
+            if packet.packet_type == ACK_PACKET_TYPE:
+                continue
             ack = MdrPacket(
                 packet_type=ACK_PACKET_TYPE,
                 seq_num=1 - packet.seq_num,
