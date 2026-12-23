@@ -970,11 +970,12 @@ class App(_TkBase):
             return
         if not messagebox.askokcancel(
                 "Inject ANC coefficients",
-                "Send these words via NCOPTSET, start the NC Optimizer and dump NVDM?\n\n"
+                "Send these words via RACE 0x0A00 (NCOPTSET), start the NC Optimizer and dump NVDM?\n\n"
                 f"{helpers.format_words(words)}\n\n"
-                "EXPERIMENTAL WRITE: the DSP transforms the bias, so the stored words will "
-                "differ. Check for howling at low volume and power-cycle to verify that "
-                "the value was persisted. Take a verified backup first. Continue?",
+                "EXPERIMENTAL: on retail v2.5.0, RACE 0x0A00 acts as RACE_NVKEY_READ rather than "
+                "an ATCI tunnel, so NCOPTSET may not reach DSP1 and the optimizer may only store "
+                "its normal acoustic result. Take a verified backup first, check for howling at "
+                "low volume if values change, and power-cycle to verify persistence. Continue?",
                 icon="warning", default="cancel"):
             return
         out_dir = BACKUP_DIR / "anc_inject"

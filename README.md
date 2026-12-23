@@ -26,7 +26,7 @@ Every claim in this repository is graded by evidence in **[docs/STATUS.md](docs/
 | EQ presets for EasyEffects and Equalizer APO | [`presets/`](presets) | Ready to use |
 | ANC filter synthesis and dry-run | `python3 -m xm4_optimizer --mock --dry-run` | Simulation only |
 | `inject` / `verify` / `rollback` of ANC filters (legacy tool) | — | **Disabled on hardware.** Their storage model is contradicted by a real dump ([details](docs/STATUS.md#anc-calibration-inject-verify-rollback)). They run with `--mock` only. |
-| Persistent ANC coefficient injection | `python3 tools/anc_coeff_inject.py --mac <MAC> --gain 7.5` | **Device-verified on v2.5.0 (2026-11-20):** NCOPTSET bias + a real NC Optimizer run writes a non-identity `config/optimizer_coeff` that survives a power cycle. Verify the stored words and check for howling; the DSP transforms the bias. ([details](docs/STATUS.md#anc-calibration-inject-verify-rollback)) |
+| Persistent ANC coefficient injection | `python3 tools/anc_coeff_inject.py --mac <MAC> --gain 7.5` | **Contradicted for `NCOPTSET` over RACE `0x0A00` (2026-12-22):** on retail v2.5.0, `0x0A00` remains `RACE_NVKEY_READ` even after `0x020C`, so `NCOPTSET` does not reach DSP1. Running the MDR NC Optimizer (`84 01 00 01`) still persists the firmware's own acoustic result to `config/optimizer_coeff`. ([details](docs/STATUS.md#verified-corrections-2026-12-22-race-0x0a00-mdr-0x85-framing-heap-buffer)) |
 | Desktop control app (Headset, Settings, Firmware, Backup & NVDM, ANC coefficients, Changeable values, Spatial) | `python3 -m xm4_optimizer.gui` or `xm4-optimizer-gui` | Runs on Linux (launched and checked here); Windows and macOS backends are included but not device-tested here. The **Changeable values** tab reads/writes all 79 whitelisted NVDM items and MDR system parameters, with plain-language help for non-programmers. |
 | Spatial audio (AeroSpatial: PipeWire + Steam Audio) | see [aerospatial/pipewire/README.md](aerospatial/pipewire/README.md) | Experimental; failed its first listening test |
 | Custom voice prompt packs | — | One Disco Elysium pack was installed and heard on the test unit; the installer script is not in the repo, CLI support is planned ([details](docs/STATUS.md#voice-prompts)) |
@@ -112,15 +112,15 @@ python3 -m xm4_optimizer settings set eq-bands 0,0,0,2,6,10   # six gains in dB,
 
 Supported keys: `touch-panel`, `multipoint`, `dsee`, `connection-quality`, `pause-when-removed`, `auto-power-off`, `speak-to-chat`, `voice-guidance`, `eq-preset`, `eq-bands`. Voice guidance uses MDR Table 2; the language **pack** itself is a large CDN download handled by Sony's app and is not implemented here. For the 79 raw NVDM keys (including `assignable_btn`, `assignable_btn_remote`, `eq_custom1/2`, `stc_*`, `boot_option`) use the desktop app's **Changeable values** tab or `tools/mdr_nvdm_write.py` — these go through the MDR `0xFF/6` whitelist and persist across reboot.
 
-## 3c. Persistent ANC coefficient injection (device-verified on v2.5.0)
+## 3c. ANC coefficient injection & NC Optimizer trigger (experimental)
 
-Back up the NVDM first. The tool sends the synthesized filter as 10 `AT+NCOPTTOOL=NCOPTSET` bias words, starts the NC Optimizer over MDR (`84 01 00 01`), then dumps the NVDM and checks `config/optimizer_coeff`:
+Back up the NVDM first. The tool sends 10 `AT+NCOPTTOOL=NCOPTSET` commands over RACE `0x0A00`, starts the NC Optimizer over MDR (`84 01 00 01`), then dumps the NVDM and checks `config/optimizer_coeff`:
 
 ```sh
 python3 tools/anc_coeff_inject.py --mac <MAC> --gain 7.5 --out anc_inject
 ```
 
-The firmware transforms the supplied bias, so the stored words are **not** the injected ones. Power-cycle the headset and re-dump before using the change with audio, then check stability and listen for howling at low volume. Direct RACE/ATCI NVDM writes do **not** work; the optimizer's generation-end handler is what makes the value persistent ([evidence](docs/STATUS.md#anc-calibration-inject-verify-rollback)).
+**Important (2026-12-22 correction):** live testing on retail v2.5.0 showed that RACE `0x0A00` remains `RACE_NVKEY_READ` even after `0x020C`, so `NCOPTSET` strings sent over `0x0A00` do **not** reach ATCI or DSP1; any non-identity `config/optimizer_coeff` written by this flow comes from the headset's own acoustic NC Optimizer run ([evidence](docs/STATUS.md#verified-corrections-2026-12-22-race-0x0a00-mdr-0x85-framing-heap-buffer)). Direct RACE/ATCI NVDM writes do not work.
 
 ## 4. Spatial audio (experimental)
 
@@ -145,7 +145,7 @@ xm4_optimizer/   Python package and CLI (python3 -m xm4_optimizer); gui.py is th
   nvdm/          NVDM parser (validated on a real dump); cxd90050.py holds the unverified biquad model
   dsp/           Q4.28 fixed point, biquad synthesis, stability checks, frequency response
   safety/        dry-run, injector, verifier, rollback (emulator only, see STATUS)
-tools/           backup_nvdm.py, flash_firmware.py, anc_coeff_inject.py (device-proven), optimizer_trigger.py, mdr_nvdm_write.py, config_write_probe.py / nvkey_write_probe.py (write-path experiments), Steam Audio download and PipeWire scripts
+tools/           backup_nvdm.py, flash_firmware.py, anc_coeff_inject.py (experimental), optimizer_trigger.py, mdr_nvdm_write.py, config_write_probe.py / nvkey_write_probe.py (write-path experiments), Steam Audio download and PipeWire scripts
 aerospatial/     C++ spatial audio prototype (Steam Audio + PipeWire)
 presets/         EQ presets
 tests/           506 Python tests (501 passed, 5 skipped; emulator, parser fuzzing, DSP); C++ tests live in aerospatial/tests

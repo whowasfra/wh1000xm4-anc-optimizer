@@ -1,9 +1,10 @@
 """NCOPTSET-based Coefficient Injector for Sony WH-1000XM4 ANC Optimization.
 
-Sends optimizer coefficients to the CXD90050 DSP via AT+NCOPTTOOL=NCOPTSET through
-the ATCI relay tunnel. Verified on device 2026-10-27. NCOPTSET changes DSP state but
-is not the source of either NVDM write path, so values do not persist on power-off
-(see docs/STATUS.md).
+Sends optimizer coefficients via AT+NCOPTTOOL=NCOPTSET over an ATCI transport
+(used by the in-memory emulator / mock tests). On retail v2.5.0 hardware,
+RACE 0x0A00 acts as RACE_NVKEY_READ rather than an ATCI tunnel (see
+docs/STATUS.md, Verified corrections 2026-12-22), so NCOPTSET over RACE 0x0A00
+does not reach DSP1.
 """
 
 from __future__ import annotations
